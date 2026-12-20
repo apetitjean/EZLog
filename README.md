@@ -1,235 +1,312 @@
 [![Build status](https://ci.appveyor.com/api/projects/status/uk66ctiqlf8ntpb2?svg=true)](https://ci.appveyor.com/project/apetitjean/ezlog)
 
 # EZLog
-## A very easy and pragmatic PowerShell log module for admins in a hurry...  
 
-The EZLog module is a **lightweight** set of functions aimed at providing **nice looking and professional log files**.
-But wait! There's no need to recall multiple commands, everything is done with only one command : `Write-EZLog`.  
-So anywhere in a script you need to write a log on disk or/and to display an information on your screen, all you need to do is just to call `Write-EZLog` along with your message.
+EZLog is a lightweight PowerShell module for writing readable, timestamped log files. It provides a simple logging command, a parser for exploiting existing logs, and safe file rotation with optional ZIP archiving.
 
-That being said, you also have access to the following utility commands:
-- `ConvertFrom-EZLog` : convert a log file into an object. This could be very useful to parse logs in a directory or to convert a raw log file into a JSON file.
-- `Invoke-EZLogRotation` : provide log rotation. You can trim the logs based on a number of files to keep or on a regular basis (daily, weekly, monthly or yearly).
+- Repository: https://github.com/apetitjean/EZLog
+- PowerShell Gallery: https://www.powershellgallery.com/packages/EZLog
+- Requires PowerShell 5.1 or later.
 
-**Note:** `Invoke-EZLogRotation` can be used with any log files; it is not limited to rotating logs created by this module.
+## Commands
 
-EZLog allows to write timestamped and nice formatted logs with a header and footer.
-It also allows to specify if the log entry being written is an info, a warning or an error.
-   
-The header contains the following information:
-   - full script path of the caller,   
-   - account under the script was run,  
-   - computer name of the machine whose executed the script,  
-   - and more...
-The footer contains the elapsed time from the beginning of the log session.
+| Command | Purpose |
+| --- | --- |
+| `Write-EZLog` | Write a header, timestamped events, and a footer. |
+| `ConvertFrom-EZLog` | Convert a log into `Header`, `Events`, and `Footer` objects. |
+| `Invoke-EZLogRotation` | Delete or archive old files by count or retention period. |
 
-Let show you a quick example of a result log file:
+## Installation
 
-```Text
+Install the latest release published on PowerShell Gallery:
+
+```powershell
+Install-Module -Name EZLog -Scope CurrentUser
+Import-Module EZLog
+```
+
+To test this source tree instead (use the full manifest path so an older PSGallery version is not loaded):
+
+```powershell
+Import-Module ./src/EZLog.psd1 -Force
+```
+
+For the colored header/event/footer demonstration, run the included portable script:
+
+```powershell
+./Show-EZLogDemo.ps1 -ModulePath ./src/EZLog.psd1
+```
+
+The script verifies that EZLog 2.3.0 is loaded. It uses the .NET temporary directory and accepts `-LogDirectory` to override it; it does not depend on `$env:TEMP`, which is often unset on macOS and Linux.
+
+## Quick start
+
+```powershell
+$LogDirectory = Join-Path $PWD 'logs'
+$null = New-Item -ItemType Directory -Path $LogDirectory -Force
+$LogFile = Join-Path $LogDirectory 'application.log'
+
+Write-EZLog -Header -LogFile $LogFile -Delimiter ';'
+Write-EZLog -Category INF -Message 'Application started' -LogFile $LogFile -Delimiter ';'
+Write-EZLog -Category WAR -Message 'Disk space is running low' -LogFile $LogFile -Delimiter ';'
+Write-EZLog -Category ERR -Message 'The backup job failed' -LogFile $LogFile -Delimiter ';'
+Write-EZLog -Footer -LogFile $LogFile -Delimiter ';'
+```
+
+`-Header` creates or **replaces** the target file. Events are appended, and `-Footer` calculates the duration from the header timestamp. Pass `-LogFile` on every call, or configure default parameters as shown below.
+
+### Example output
+
+```text
 +----------------------------------------------------------------------------------------+
-Script fullname          : C:\Users\Arnaud\Documents\GitRepo\Temp\script_example.ps1
-When generated           : 2018-03-14 23:23:16
-Current user             : DESKTOP-31O7OD0\Arnaud
-Current computer         : DESKTOP-31O7OD0
-Operating System         : Microsoft Windows 10 Entreprise 2016 LTSB 
-OS Architecture          : 64 bits
+Script fullname          : C:\Scripts\Backup-Mailboxes.ps1
+When generated           : 2026-12-20 14:30:00
+Current user             : CONTOSO\svc-backup
+Current computer         : SRV-BACKUP01
+Operating System         : Microsoft Windows 11 Enterprise
+OS Architecture          : 64-bit
 +----------------------------------------------------------------------------------------+
 
-2016-09-14 23:23:19; INF; This is a regular information message. Will be displayed in Cyan color in the console.
-2016-09-14 23:23:20; WAR; This is a warning message. Will be displayed in Yellow color in the console.
-2016-09-14 23:23:23; ERR; This is an error message. Will be displayed in red color in the console.
+2026-12-20 14:30:03; INF; Application started
+2026-12-20 14:30:05; WAR; Disk space is running low
+2026-12-20 14:30:09; ERR; The backup job failed
 
 +----------------------------------------------------------------------------------------+
-End time                 : 2018-03-14 23:23:25
+End time                 : 2026-12-20 14:30:09
 Total duration (seconds) : 9
 Total duration (minutes) : 0.15
 +----------------------------------------------------------------------------------------+
 ```
 
-Along with writing logs to a text file, you can also - if you want to - display the logs in the console. 
-Each category of log event (Info, Warning, Error) has it's own color, so it's easy to distinguish errors or warnings among regular info messages.    
+The examples below reuse `$LogDirectory` and `$LogFile` from the quick start.
 
-This is how it can look like in the console if you add the -ToScreen switch:
-![ezlog_screenshot_01](https://cloud.githubusercontent.com/assets/10902523/23906931/d280dae8-08cf-11e7-868b-c0f737633e2a.png)
+## Practical examples
 
-EZLog does not provide all the bells and whistles NxLog can offer, but instead **EZLog** is **very efficient** and super **mega easy to use**.
+### Use default parameters and display events in the console
 
----
-## How to use EZLog?
+Default parameters avoid repeating the same path and delimiter. They apply in the current PowerShell scope.
 
-### EXAMPLE 1
-   First thing to do is write a header and define a log file where the data will be written to. You have to specify the log file parameter on every command unless you use the `$PSDefaultParameterValues` variable as shown in example 2.
+```powershell
+$PSDefaultParameterValues['Write-EZLog:LogFile'] = $LogFile
+$PSDefaultParameterValues['Write-EZLog:Delimiter'] = ';'
+$PSDefaultParameterValues['Write-EZLog:ToScreen'] = $true
 
-```PowerShell
-   Write-EZLog -Header -LogFile C:\logs\mylogfile.log
-```   
-   Next, anywhere in your script when you need to write a log, do one of the folowing command:
-
-```PowerShell
-   Write-EZLog -Category INF -Message 'This is an info to be written in the log file'   -LogFile C:\logs\mylogfile.log
-   Write-EZLog -Category WAR -Message 'This is a warning to be written in the log file' -LogFile C:\logs\mylogfile.log
-   Write-EZLog -Category ERR -Message 'This is an error to be written in the log file'  -LogFile C:\logs\mylogfile.log
+Write-EZLog -Header
+Write-EZLog -Category INF -Message 'Processing mailboxes'
+Write-EZLog -Category WAR -Message 'Mailbox quota exceeded'
+Write-EZLog -Footer
 ```
 
-   Finaly, to close your logfile you need to write a footer, just do that:
+Information is cyan, warnings are yellow, and errors are red when `-ToScreen` is used.
 
-```PowerShell
-   Write-EZLog -Footer -LogFile C:\logs\mylogfile.log
+### Color output with `-ToScreen`
+
+```powershell
+./Show-EZLogDemo.ps1 -ModulePath ./src/EZLog.psd1
 ```
 
-This way you will get a nice footer on your log file and you also get the total duration of your script, which could be a valuable information in many cases!
+The script imports the manifest explicitly, verifies that EZLog 2.3.0 is loaded, and displays the header, three events, and footer. It uses the .NET temporary directory and accepts `-LogDirectory` to override it; it does not depend on `$env:TEMP`, which is often unset on macOS and Linux.
 
-### EXAMPLE 2
-   To avoid specifying the parameters everytime you call `Write-EZLog`, you can use the `$PSDefaultParametersValue` variable of PowerShell.
-   
-   In addition, EZLog allows you to specify any delimiter character. So we can define it only once at the beginning of a script, like below:
+![EZLog -ToScreen showing INF in cyan, WAR in yellow, and ERR in red](docs/images/ezlog-toscreen-colors.png)
 
-```PowerShell
-   $LogFile = 'C:\logs\mylogfile.log'
-   $PSDefaultParameterValues = @{ 'Write-EZLog:LogFile'   = $LogFile ;
-                                  'Write-EZLog:Delimiter' = ';'
-                                }
-   
-   Write-EZLog -Header
-   Write-EZLog -Category INF -Message 'This is an info to be written in the log file'
-   Write-EZLog -Category WAR -Message 'This is a warning to be written in the log file' 
-   Write-EZLog -Category ERR -Message 'This is an error to be written in the log file'
-   Write-EZLog -Footer 
+*Authentic macOS terminal screenshot supplied and validated by the maintainer. It shows the complete header, INF/WAR/ERR events, and footer from `Show-EZLogDemo.ps1`; no color legend or other content was added to the image. Colors can vary with the terminal and PowerShell host.*
+
+Remove the default values when they are no longer needed:
+
+```powershell
+$PSDefaultParameterValues.Remove('Write-EZLog:LogFile')
+$PSDefaultParameterValues.Remove('Write-EZLog:Delimiter')
+$PSDefaultParameterValues.Remove('Write-EZLog:ToScreen')
 ```
 
-### EXAMPLE 3
-   If you want to see the logs in the PowerShell console whereas they are still written to disk, 
-   you can specify the `-ToScreen` switch.
-   Info entries will be written in cyan color, Yellow for warnings, and Red for the errors.
+### Guarantee a footer with `try/catch/finally`
 
-```PowerShell
-   $PSDefaultParameterValues = @{ 'Write-EZLog:LogFile'   = $LogFile ;
-                                  'Write-EZLog:Delimiter' = ';' ;
-                                  'Write-EZLog:ToScreen'  = $true }
+```powershell
+Write-EZLog -Header -LogFile $LogFile -Delimiter ';'
+try {
+    Write-EZLog -Category INF -Message 'Backup started' -LogFile $LogFile -Delimiter ';'
 
-   Write-EZLog -Category WAR -Message 'This is a warning to be written in the log file'
-```
-
-### EXAMPLE 4
-   `ConvertFrom-EZLog` is an utility function that is used to convert an EZLog file to a PowerShell object.
-
-```PowerShell
-   PS > $r = ConvertFrom-EZLog -Filepath C:\temp\logfile.log
-   PS > $r
-
-   Name   Value
-   ----   -----
-   Events {@{Date=3/30/2018 3:37:28 PM; Category=INF; Message=This is a test},...
-   Footer {Duration, EndTime}
-   Header {WhenGenerated, ScriptFullname, CurrentUser, CurrentComputer...}
-
-   PS > $r.Header
-
-    Name                           Value
-    ----                           -----
-    WhenGenerated                  3/30/2018 3:36:55 PM
-    ScriptFullname                 C:\Temp\script_example.ps1
-    CurrentUser                    DEVWK1\Arnaud
-    CurrentComputer                DEVWK1
-    OSArchitecture                 64-bit
-    OperatingSystem                Microsoft Windows 10 Enterprise N
-
-
-    PS > $r.footer
-
-    Name                           Value
-    ----                           -----
-    Duration                       00:16:01
-    EndTime                        3/30/2018 3:52:56 PM
-
-
-    PS > $r.Events
-
-    Date                 Category Message
-    ----                 -------- -------
-    3/30/2018 3:37:28 PM INF      This is a test
-    3/30/2018 3:51:56 PM INF      This is a 2nd test
-    3/30/2018 3:52:15 PM WAR      Attention needed!
-
-```   
-
-   As you can see, once a log file is converted into an object, it is super easy to manipulate the data without parsing the log with `Select-String` (grep equivalent).
-
-### EXAMPLE 5
-   `ConvertFrom-EZLog` combined with `ConvertTo-Json` could also be very useful.
-
-```PowerShell
-   PS > ConvertFrom-EZLog -Filepath C:\temp\logfile.log | ConvertTo-Json
-   {
-    "Events":  [
-                   {
-                       "Date":  "\/Date(1522417048000)\/",
-                       "Category":  "INF",
-                       "Message":  "This is a test"
-                   },
-                   {
-                       "Date":  "\/Date(1522417916000)\/",
-                       "Category":  "INF",
-                       "Message":  "This is a 2nd test"
-                   },
-                   {
-                       "Date":  "\/Date(1522417935000)\/",
-                       "Category":  "WAR",
-                       "Message":  "Attention needed!"
-                   }
-               ],
-    "Footer":  {
-                   "Duration":  {
-                                    "Ticks":  9610000000,
-                                    "Days":  0,
-                                    "Hours":  0,
-                                    "Milliseconds":  0,
-                                    "Minutes":  16,
-                                    "Seconds":  1,
-                                    "TotalDays":  0.011122685185185185,
-                                    "TotalHours":  0.26694444444444443,
-                                    "TotalMilliseconds":  961000,
-                                    "TotalMinutes":  16.016666666666666,
-                                    "TotalSeconds":  961
-                                },
-                   "EndTime":  "\/Date(1522417976000)\/"
-               },
-    "Header":  {
-                   "WhenGenerated":  "\/Date(1522417015000)\/",
-                   "ScriptFullname":  "C:\\Temp\\script_example.ps1",
-                   "CurrentUser":  "DEVWK1\\Arnaud",
-                   "CurrentComputer":  "DEVWK1",
-                   "OSArchitecture":  "64-bit",
-                   "OperatingSystem":  "Microsoft Windows 10 Enterprise N"
-               }
+    # Replace this example condition with the real operation.
+    $backupSucceeded = $true
+    if (-not $backupSucceeded) {
+        throw 'The backup operation failed.'
+    }
 }
-```   
-
-### EXAMPLE 6
-   A log module without a good rotation cmdlet wouldn't be complete, this is why I implemented one ;-)
-
-   To rotate logs means to remove old log files. The periodicity of the rotation is passed to the `-Interval` parameter. You can specify the folowing values : `daily`, `weekly`, `monthly`, `yearly`.  
-   Instead of using `-Interval`, with `-Newest` you can simply specify the number of newest log files you want to keep.  
-
-   Moreover instead of just swipe out the old log files, you can choose to archive them in a Zip file. This is done with the `-ArchiveTo` and `-OverwriteArchive` parameters. The first parameter is used to specify the Zip file you want to create. If there's an existing file the logs will be appended by default. If you specify the switch `-OverwriteArchive`, as the name suggests, an existing archive file would be overwritten.
-
-```PowerShell
-    PS > Invoke-EZLogRotation -Path C:\LogFiles\*.log -Newest 15 -ArchiveTo C:\LogFiles\archive.zip
+catch {
+    Write-EZLog -Category ERR -Message $_.Exception.Message -LogFile $LogFile -Delimiter ';'
+    throw
+}
+finally {
+    Write-EZLog -Footer -LogFile $LogFile -Delimiter ';'
+}
 ```
 
-Keep only the latest 15 newest *.log files in the C:\LogFiles directory. Before deletion, older files
-will be archived into the C:\LogFiles\archive.zip.
-If the archive.zip file already exists, logs will be appended to it.
+### Preserve braces, delimiters, and multiline messages
 
-### EXAMPLE 7
-   In this example, we will only keep the *.log files of the month in the C:\LogFiles directory. Older files will be deleted.   
+Message content is written literally. PowerShell format placeholders and delimiter characters are not interpreted.
 
-```PowerShell
-    PS > Invoke-EZLogRotation -Path C:\LogFiles\*.log -Interval Monthly
+```powershell
+Write-EZLog -Category INF -Message 'Literal values: {0}, {1}, and {name}' -LogFile $LogFile -Delimiter ';'
+Write-EZLog -Category WAR -Message 'First line; still the same message`nSecond line' -LogFile $LogFile -Delimiter ';'
 ```
 
----
-## Prerequisites
+### Find errors and inspect the duration
 
-Windows PowerShell v5+  
-PowerShell Core v6+
+```powershell
+$result = ConvertFrom-EZLog -FilePath $LogFile
+
+$result.Header
+$result.Events | Where-Object { $_.Category -eq 'ERR' }
+$result.Events | Select-Object Date, Category, Message | Format-Table -AutoSize
+$result.Footer.Duration
+```
+
+Event `Date` values, header `WhenGenerated`, footer `EndTime`, and footer `Duration` are typed as `DateTime` or `TimeSpan` when the log contains valid timestamps.
+
+### Summarize every log in a directory
+
+`ConvertFrom-EZLog` accepts strings through the pipeline and returns one independent result per file. Pass `FullName`, not `FileInfo` objects.
+
+```powershell
+$summary = foreach ($file in Get-ChildItem -LiteralPath $LogDirectory -Filter '*.log' -File) {
+    $log = ConvertFrom-EZLog -FilePath $file.FullName
+    [pscustomobject]@{
+        File     = $file.Name
+        Errors   = @($log.Events | Where-Object { $_.Category -eq 'ERR' }).Count
+        Warnings = @($log.Events | Where-Object { $_.Category -eq 'WAR' }).Count
+        Duration = $log.Footer.Duration
+    }
+}
+
+$summary | Format-Table -AutoSize
+```
+
+### Export a log as JSON
+
+```powershell
+$log = ConvertFrom-EZLog -FilePath $LogFile
+$jsonFile = Join-Path $LogDirectory 'application.json'
+$log | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $jsonFile
+```
+
+The JSON date representation can differ between Windows PowerShell 5.1 and PowerShell 7.
+
+### Preview and run count-based rotation
+
+Always inspect the candidates with `-WhatIf` before deleting files.
+
+```powershell
+Invoke-EZLogRotation -Path $LogDirectory -Filter '*.log' -Newest 15 -WhatIf
+
+# After checking the output, run the same command without -WhatIf:
+Invoke-EZLogRotation -Path $LogDirectory -Filter '*.log' -Newest 15
+```
+
+`-Path` is the directory and `-Filter` is the file pattern. The newest files are selected by `LastWriteTime`, then by name.
+
+### Archive files before deleting them
+
+```powershell
+$ArchiveDirectory = Join-Path $PWD 'archives'
+$null = New-Item -ItemType Directory -Path $ArchiveDirectory -Force
+$ArchiveFile = Join-Path $ArchiveDirectory 'application-logs.zip'
+
+Invoke-EZLogRotation -Path $LogDirectory -Filter '*.log' -Newest 15 `
+    -ArchiveTo $ArchiveFile -WhatIf
+```
+
+The archive parent directory must already exist. Source files are deleted only after every selected file has been added to the ZIP and verified. If the archive already contains a selected file name, rotation stops unless `-OverwriteArchive` is explicitly supplied. `-OverwriteArchive` replaces the archive with the current rotation's files; it does not append.
+
+### Use time-based retention
+
+```powershell
+Invoke-EZLogRotation -Path $LogDirectory -Filter '*.log' -Interval Weekly -WhatIf
+Invoke-EZLogRotation -Path $LogDirectory -Filter '*.log' -Interval Monthly -WhatIf
+```
+
+Available intervals are `Daily`, `Weekly`, `Monthly`, and `Yearly`. Files older than the start of the current period are rotation candidates. The start of the week follows the current PowerShell culture. Use `-WhatIf` to verify the cutoff and candidates before running the rotation.
+
+### Reuse EZLog in functions and nested scripts
+
+For independent logs, pass a different `-LogFile` to each script or function. Each component can own its header and footer:
+
+```powershell
+$childLog = Join-Path $LogDirectory 'child-task.log'
+& ./Invoke-ChildTask.ps1 -LogFile $childLog
+```
+
+For a shared log, let the main script own the header and footer. Functions should only append events:
+
+```powershell
+function Write-BackupEvent {
+    param(
+        [string]$LogFile,
+        [string]$Message,
+        [ValidateSet('INF', 'WAR', 'ERR')]
+        [string]$Category = 'INF'
+    )
+
+    Write-EZLog -Category $Category -Message $Message -LogFile $LogFile -Delimiter ';'
+}
+
+Write-EZLog -Header -LogFile $LogFile -Delimiter ';'
+try {
+    Write-BackupEvent -LogFile $LogFile -Message 'First backup step completed'
+    Write-BackupEvent -LogFile $LogFile -Message 'Second backup step completed'
+}
+finally {
+    Write-EZLog -Footer -LogFile $LogFile -Delimiter ';'
+}
+```
+
+These patterns are covered by sequential integration tests. Concurrent writes to the same file are not guaranteed to be thread-safe.
+
+## Command example library
+
+The comment-based help and `src/docs/` contain **35 practical examples**:
+
+| Command | Examples | Main scenarios |
+| --- | ---: | --- |
+| `Write-EZLog` | 10 | Complete logging, console output, defaults, positional parameters and `Msg`, comma/tab delimiters, literal and multiline messages, guaranteed footers, error handling, reusable functions, shared logs. |
+| `ConvertFrom-EZLog` | 12 | Inspection, category/text/date filters, recent events, grouping, multi-file pipelines and summaries, JSON/CSV exports, operational reports. |
+| `Invoke-EZLogRotation` | 13 | Count/time retention, `-WhatIf`/`-Confirm`, all intervals, archiving and overwrite behavior, candidate review, relative paths, filters, error handling. |
+
+Display the complete catalog directly in PowerShell:
+
+```powershell
+Get-Help Write-EZLog -Examples
+Get-Help ConvertFrom-EZLog -Examples
+Get-Help Invoke-EZLogRotation -Examples
+```
+
+## Version 2.3.0 compatibility and safety notes
+
+- Braces, delimiter characters, and multiline messages are preserved literally.
+- `ConvertFrom-EZLog` emits one independent object per input file.
+- Multiline messages retain their original `LF`, `CRLF`, or legacy `CR` newlines.
+- Logging errors honor `-ErrorAction`; importing the module does not change the caller's preference.
+- Rotation supports `-WhatIf` and `-Confirm` and includes `Weekly` retention.
+- Existing calls using category/interval names, enum objects, or legacy numeric values remain supported.
+- If EZLog 2.2.x already loaded `[Interval]` in the session, use a fresh session for direct `[Interval]::Weekly` expressions. `-Interval Weekly` works without restarting.
+
+See `CHANGELOG.md` for the complete list of changes.
+
+## Tests
+
+From the repository root:
+
+```powershell
+Invoke-Pester -Path ./src/EZLog.Tests.ps1 -Output Detailed
+```
+
+The suite covers formatting, parsing, rotation safety, backward compatibility, nested scripts, external functions, and functions sharing one log.
+
+## Documentation
+
+```powershell
+Get-Help Write-EZLog -Full
+Get-Help ConvertFrom-EZLog -Full
+Get-Help Invoke-EZLogRotation -Full
+```
+
+Additional references are available in `src/docs/`.
